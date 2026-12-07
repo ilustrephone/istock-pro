@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-11-17c">
+<meta name="istock-build" content="2026-12-07a">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://rvnvixiuigluutbzftxq.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://rvnvixiuigluutbzftxq.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -495,7 +495,7 @@ tr:hover td{background:#FAFAFA;}
     <div class="period-label" id="rep-period-label"></div>
     <div class="stats-row" id="rep-stats"></div>
     <div class="reporte-grid">
-      <div class="reporte-card"><h3>💰 Ingresos por método de pago</h3><div id="rep-pagos"></div></div>
+      <div class="reporte-card"><h3>💰 Ingresos por caja y método de pago</h3><div id="rep-pagos"></div></div>
       <div class="reporte-card"><h3>📱 Productos más vendidos</h3><div id="rep-top"></div></div>
       <div class="reporte-card"><h3>🏪 Ventas por sucursal</h3><div id="rep-suc"></div></div>
       <div class="reporte-card"><h3>📈 Rentabilidad <span style="font-size:10px;color:#6E6E73;font-weight:400">(solo admin)</span></h3><div id="rep-ganancia"></div></div>
@@ -548,7 +548,7 @@ tr:hover td{background:#FAFAFA;}
       <div class="stats-row" id="caja-stats"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
         <div style="background:#fff;border:1px solid #E8E8ED;border-radius:14px;padding:1.1rem 1.25rem;">
-          <div style="font-size:13px;font-weight:600;color:#1D1D1F;margin-bottom:0.9rem;">💰 Ingresos por método de pago</div>
+          <div style="font-size:13px;font-weight:600;color:#1D1D1F;margin-bottom:0.9rem;">💰 Ingresos por caja</div>
           <div id="caja-pagos"></div>
         </div>
         <div style="background:#fff;border:1px solid #E8E8ED;border-radius:14px;padding:1.1rem 1.25rem;">
@@ -1618,6 +1618,22 @@ function costoVenta(v){
   const e=v.eqId?equipos.find(x=>x._id===v.eqId):null;
   return costoDe(e);
 }
+// ===================== CAJAS SEPARADAS (equipos / accesorios) =====================
+function cajaDe(v){return v.tipo==='accesorio'?'ac':v.tipo==='equipo'?'eq':(v.moneda==='USD'?'eq':'ac');}
+function pagosPorCaja(data){
+  const R={eq:{},ac:{}};
+  METODOS.forEach(m=>{R.eq[m.id]=0;R.ac[m.id]=0;});
+  data.forEach(v=>{const c=cajaDe(v);(v.pagos||[]).forEach(p=>{R[c][p.id]=(R[c][p.id]||0)+(Number(p.monto)||0);});});
+  return R;
+}
+const CAJA_INFO={eq:{t:'📱 CAJA EQUIPOS',bg:'#E3F2FD',bd:'#90CAF9',c:'#0058B0'},ac:{t:'🎧 CAJA ACCESORIOS',bg:'#F3E5F5',bd:'#CE93D8',c:'#6A1B9A'}};
+function htmlCajas(data,opts={}){
+  const R=pagosPorCaja(data);
+  return ['eq','ac'].map(k=>{const ci=CAJA_INFO[k];
+    const filas=METODOS.filter(m=>opts.todos||R[k][m.id]>0).map(m=>`<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(0,0,0,0.06);font-size:12px"><span style="color:#424245">${m.label}</span><strong>${m.prefix} ${(R[k][m.id]||0).toLocaleString('es-AR')}</strong></div>`).join('');
+    return `<div style="background:${ci.bg};border:1px solid ${ci.bd};border-radius:10px;padding:9px 12px;margin-bottom:10px"><div style="font-size:11px;font-weight:700;color:${ci.c};letter-spacing:0.04em;margin-bottom:4px">${ci.t}</div>${filas||'<div style="font-size:12px;color:#6E6E73;padding:4px 0">Sin ingresos</div>'}</div>`;
+  }).join('');
+}
 function renderReporte(){
   const {desde,hasta}=getPeriodRange(reportePeriodo);
   const labels={dia:'Hoy '+fmtDate(Date.now()),semana:`Semana: ${fmtDate(desde)} — ${fmtDate(hasta)}`,mes:`Mes: ${desde.toLocaleString('es-AR',{month:'long',year:'numeric'})}`};
@@ -1640,11 +1656,7 @@ function renderReporte(){
     <div class="sc"><div class="sc-label">EQUIPOS</div><div class="sc-val" style="font-size:13px;padding-top:3px">${fmtUSD(usd)}</div></div>
     <div class="sc"><div class="sc-label">ACCESORIOS</div><div class="sc-val" style="font-size:13px;padding-top:3px">${fmtARS(ars)}</div></div>
     ${isAdmin()?`<div class="sc sc-green"><div class="sc-label">GANANCIA EQ.</div><div class="sc-val" style="font-size:13px;padding-top:3px">${fmtUSD(gananciaUSD)}</div></div><div class="sc sc-green"><div class="sc-label">GANANCIA AC.</div><div class="sc-val" style="font-size:13px;padding-top:3px">${fmtARS(gananciaARS)}</div></div>`:''}`;
-  const pagoTotals={};
-  METODOS.forEach(m=>pagoTotals[m.id]=0);
-  data.forEach(v=>(v.pagos||[]).forEach(p=>{pagoTotals[p.id]=(pagoTotals[p.id]||0)+p.monto;}));
-  const maxPago=Math.max(...Object.values(pagoTotals),1);
-  document.getElementById('rep-pagos').innerHTML=`<div class="chart-bar-wrap">${METODOS.map(m=>`<div class="chart-bar-item"><div class="chart-bar-label"><span>${m.label}</span><span>${m.prefix} ${(pagoTotals[m.id]||0).toLocaleString('es-AR')}</span></div><div class="chart-bar-bg"><div class="chart-bar-fill" style="width:${Math.round((pagoTotals[m.id]||0)/maxPago*100)}%"></div></div></div>`).join('')}</div>`;
+  document.getElementById('rep-pagos').innerHTML=htmlCajas(data,{todos:true});
   const prodCount={};
   data.forEach(v=>{prodCount[v.producto]=(prodCount[v.producto]||0)+v.cantidad;});
   const top=Object.entries(prodCount).sort((a,b)=>b[1]-a[1]).slice(0,5);
@@ -2426,6 +2438,11 @@ function getFechasConVentas(){
 function renderCaja(){
   renderCarpetas();
 }
+function sucCajasMini(d){
+  const R=pagosPorCaja(d);
+  return ['eq','ac'].map(k=>{const ci=CAJA_INFO[k];const f=METODOS.filter(m=>R[k][m.id]>0);if(!f.length)return '';
+    return `<div style="font-size:11px;margin:4px 0 2px;color:${ci.c};font-weight:600">${ci.t.replace('CAJA ','')}</div>`+f.map(m=>`<div style="display:flex;justify-content:space-between;font-size:11px;padding:2px 0 2px 10px"><span style="color:#6E6E73">${m.label}</span><span>${m.prefix} ${R[k][m.id].toLocaleString('es-AR')}</span></div>`).join('');}).join('');
+}
 function renderCarpetas(){
   document.getElementById('caja-vista-fechas').style.display='block';
   document.getElementById('caja-vista-dia').style.display='none';
@@ -2507,10 +2524,7 @@ function renderDetalleDia(fechaStr){
   const pagoTotals={};
   METODOS.forEach(m=>pagoTotals[m.id]={label:m.label,prefix:m.prefix,total:0});
   data.forEach(v=>(v.pagos||[]).forEach(p=>{if(pagoTotals[p.id])pagoTotals[p.id].total+=p.monto;}));
-  const activos=Object.values(pagoTotals).filter(p=>p.total>0);
-  document.getElementById('caja-pagos').innerHTML=activos.length===0
-    ?'<div style="color:#6E6E73;font-size:12px">Sin pagos registrados</div>'
-    :activos.map(p=>`<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #F5F5F7;font-size:12px;"><span style="color:#6E6E73">${p.label}</span><strong>${p.prefix} ${p.total.toLocaleString('es-AR')}</strong></div>`).join('');
+  document.getElementById('caja-pagos').innerHTML=htmlCajas(data);
   // Por sucursal
   const bySuc={};
   SUCS.forEach(s=>bySuc[s]={usd:0,ars:0,cant:0});
@@ -2520,7 +2534,7 @@ function renderDetalleDia(fechaStr){
       <div style="font-size:11px;font-weight:600;color:#6E6E73;margin-bottom:5px;">📍 ${s} — ${bySuc[s].cant} ventas</div>
       ${bySuc[s].usd>0?`<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;"><span style="color:#6E6E73">Equipos</span><strong>${fmtUSD(bySuc[s].usd)}</strong></div>`:''}
       ${bySuc[s].ars>0?`<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;"><span style="color:#6E6E73">Accesorios</span><strong>${fmtARS(bySuc[s].ars)}</strong></div>`:''}
-      ${bySuc[s].usd===0&&bySuc[s].ars===0?`<div style="font-size:12px;color:#6E6E73">Sin ventas</div>`:''}
+      ${bySuc[s].usd===0&&bySuc[s].ars===0?`<div style="font-size:12px;color:#6E6E73">Sin ventas</div>`:sucCajasMini(data.filter(v=>v.sucursal===s))}
     </div>`).join('<hr style="border:none;border-top:1px solid #F0F0F5;margin:4px 0"/>');
   // Tabla ventas
   document.getElementById('caja-tabla').innerHTML=data.length===0
@@ -2554,7 +2568,8 @@ async function cerrarCaja(){
   const pagoTotals={};
   METODOS.forEach(m=>pagoTotals[m.id]=0);
   data.forEach(v=>(v.pagos||[]).forEach(p=>{pagoTotals[p.id]=(pagoTotals[p.id]||0)+p.monto;}));
-  const cierre={fecha:cajaFechaActual,sucursal:sucLabel,cantVentas:data.length,totalUSD:usd,totalARS:ars,pagos:pagoTotals,cerradoPor:rolLabel(),cerradoEn:Date.now()};
+  const PC=pagosPorCaja(data);
+  const cierre={fecha:cajaFechaActual,sucursal:sucLabel,cantVentas:data.length,totalUSD:usd,totalARS:ars,pagos:pagoTotals,pagosEquipos:PC.eq,pagosAccesorios:PC.ac,cerradoPor:rolLabel(),cerradoEn:Date.now()};
   cierres.unshift(cierre);
   try{
     setSyncDot('syncing');
@@ -2601,8 +2616,8 @@ function imprimirCaja(){
     ${ars>0?`<div class="row"><span>Accesorios</span><strong>${fmtARS(ars)}</strong></div>`:''}
   </div>
   <div class="section">
-    <div class="section-title">Ingresos por método de pago</div>
-    ${Object.values(pagoTotals).filter(p=>p.total>0).map(p=>`<div class="row"><span>${p.label}</span><strong>${p.prefix} ${p.total.toLocaleString('es-AR')}</strong></div>`).join('')||'<div style="font-size:12px;color:#6E6E73">Sin pagos registrados</div>'}
+    <div class="section-title">Ingresos por caja</div>
+    ${htmlCajas(data)}
   </div>
   <div class="section">
     <div class="section-title">Detalle de ventas</div>
