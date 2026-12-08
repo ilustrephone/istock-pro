@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-12-07a">
+<meta name="istock-build" content="2026-12-07b">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://rvnvixiuigluutbzftxq.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://rvnvixiuigluutbzftxq.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -1605,6 +1605,21 @@ function getPeriodRange(periodo){
 }
 // Costo unitario de un producto (null si no tiene costo cargado)
 function costoDe(x){const c=x?Number(x.costo):0;return c>0?c:null;}
+// No se puede vender un producto sin costo cargado. El admin lo puede cargar en el momento.
+async function asegurarCosto(x,tabla){
+  if(!x) return false;
+  if(costoDe(x)!=null) return true;
+  const nom=tabla==='equipos'?`${x.modelo||''} ${x.memoria||''}`.trim():(x.nombre||'');
+  if(isAdmin()){
+    const r=prompt(`⚠️ "${nom}" no tiene costo cargado y no se puede vender sin costo.\n\nIngresá el costo (${tabla==='equipos'?'USD':'$'}) para guardarlo y seguir:`);
+    const c=parseFloat(String(r||'').replace(/\./g,'').replace(',','.'));
+    if(!(c>0)){alert('Venta cancelada: falta el costo.');return false;}
+    x.costo=c; await saveItem(tabla,x); try{renderEq();renderAc();}catch(_){}
+    return true;
+  }
+  alert(`⛔ No se puede vender "${nom}" porque no tiene el costo cargado.\n\nPedile al administrador que cargue el costo y volvé a intentar.`);
+  return false;
+}
 // Costo unitario de una venta: el que se guardó al vender; si es una venta vieja, se busca el producto
 // por su id (solo si sigue teniendo el mismo nombre) o por nombre. null = costo desconocido.
 function costoVenta(v){
@@ -1642,11 +1657,13 @@ function renderReporte(){
   const usd=data.filter(v=>v.moneda==='USD').reduce((a,v)=>a+v.total,0);
   const ars=data.filter(v=>v.moneda==='ARS').reduce((a,v)=>a+v.total,0);
   let gananciaUSD=0,gananciaARS=0;
-  const R={USD:{ing:0,costo:0,n:0,sinN:0,sinIng:0},ARS:{ing:0,costo:0,n:0,sinN:0,sinIng:0}};
+  const R={USD:{ing:0,costo:0,n:0,sinN:0,sinIng:0,canje:0},ARS:{ing:0,costo:0,n:0,sinN:0,sinIng:0,canje:0}};
   if(isAdmin()){
     data.forEach(v=>{
-      const k=v.moneda==='USD'?'USD':'ARS'; const cu=costoVenta(v); const tot=Number(v.total)||0;
-      if(cu==null){R[k].sinN++;R[k].sinIng+=tot;return;}
+      // El equipo recibido en canje también es parte del precio cobrado (entra al stock con ese valor como costo)
+      const k=v.moneda==='USD'?'USD':'ARS'; const cu=costoVenta(v); const cj=Number(v.canje&&v.canje.valor)||0; const tot=(Number(v.total)||0)+cj;
+      if(cu!=null) R[k].canje+=cj;
+      if(cu==null){R[k].sinN++;R[k].sinIng+=tot;(R[k].sinP=R[k].sinP||[]).push(v.producto);return;}
       R[k].n++; R[k].ing+=tot; R[k].costo+=cu*(Number(v.cantidad)||1);
     });
     gananciaUSD=R.USD.ing-R.USD.costo; gananciaARS=R.ARS.ing-R.ARS.costo;
@@ -1673,14 +1690,14 @@ function renderReporte(){
     <div class="reporte-row"><span class="label">Accesorios</span><span class="val">${fmtARS(sucData.LaConsulta.ars)}</span></div>`;
   if(isAdmin()){
     document.getElementById('rep-ganancia').innerHTML=`
-      <div class="reporte-row"><span class="label">Ingresos equipos</span><span class="val blue">${fmtUSD(usd)}</span></div>
+      <div class="reporte-row"><span class="label">Ventas equipos${R.USD.canje?` <span class="enc-sub">(incluye ${fmtUSD(R.USD.canje)} en canjes)</span>`:''}</span><span class="val blue">${fmtUSD(R.USD.ing)}</span></div>
       <div class="reporte-row"><span class="label">Costo equipos</span><span class="val red">${fmtUSD(R.USD.costo)}</span></div>
       <div class="reporte-row"><span class="label">Ganancia equipos</span><span class="val green">${fmtUSD(gananciaUSD)}${R.USD.ing>0?` <span class="enc-sub">(${Math.round(gananciaUSD/R.USD.ing*100)}%)</span>`:''}</span></div>
-      ${R.USD.sinN?`<div class="costo-lock" style="margin:6px 0 0">⚠️ ${R.USD.sinN} venta${R.USD.sinN!==1?'s':''} de equipos sin costo cargado (${fmtUSD(R.USD.sinIng)}) — no se cuentan en la ganancia</div>`:''}
-      <div class="reporte-row" style="margin-top:8px"><span class="label">Ingresos accesorios</span><span class="val blue">${fmtARS(ars)}</span></div>
+      ${R.USD.sinN?`<div class="costo-lock" style="margin:6px 0 0">⚠️ ${R.USD.sinN} venta${R.USD.sinN!==1?'s':''} de equipos sin costo cargado (${fmtUSD(R.USD.sinIng)}) — no se cuentan en la ganancia<br><span style="font-weight:400">${esc([...new Set(R.USD.sinP||[])].join(' · '))}</span></div>`:''}
+      <div class="reporte-row" style="margin-top:8px"><span class="label">Ventas accesorios</span><span class="val blue">${fmtARS(R.ARS.ing)}</span></div>
       <div class="reporte-row"><span class="label">Costo accesorios</span><span class="val red">${fmtARS(R.ARS.costo)}</span></div>
       <div class="reporte-row"><span class="label">Ganancia accesorios</span><span class="val green">${fmtARS(gananciaARS)}${R.ARS.ing>0?` <span class="enc-sub">(${Math.round(gananciaARS/R.ARS.ing*100)}%)</span>`:''}</span></div>
-      ${R.ARS.sinN?`<div class="costo-lock" style="margin:6px 0 0">⚠️ ${R.ARS.sinN} venta${R.ARS.sinN!==1?'s':''} de accesorios sin costo cargado (${fmtARS(R.ARS.sinIng)}) — no se cuentan en la ganancia</div>`:''}`;
+      ${R.ARS.sinN?`<div class="costo-lock" style="margin:6px 0 0">⚠️ ${R.ARS.sinN} venta${R.ARS.sinN!==1?'s':''} de accesorios sin costo cargado (${fmtARS(R.ARS.sinIng)}) — no se cuentan en la ganancia<br><span style="font-weight:400">${esc([...new Set(R.ARS.sinP||[])].join(' · '))}</span></div>`:''}`;
   } else {
     document.getElementById('rep-ganancia').innerHTML='<div class="costo-lock">🔒 Solo el Administrador puede ver la rentabilidad</div>';
   }
@@ -1945,6 +1962,7 @@ function buildForm(type,idx){
       Saldo a cobrar hoy: <strong id="vtotal">USD ${saldo}</strong></div>
       <div class="mgrid"><div class="mfl"><label>PRECIO DE VENTA (USD)</label><input id="sv-precio" type="number" min="0" value="${Number(e.precio)||0}" oninput="updSaldoSellado(${idx})"/></div>
       <div class="mfl"><label>SUCURSAL</label><select id="sv-suc">${SUCS.map(x=>opt(x,e.sucursal||sucursal)).join('')}</select></div></div>
+      ${admin?`<div class="mfl"><label>COSTO DEL SELLADO (USD) * 🔒 solo admin</label><input id="sv-costo" type="number" min="0" placeholder="lo que pagaste al proveedor" value="${Number(e.costo)>0?Number(e.costo):''}"/></div>`:''}
       ${buildPagoSection(true)}`;
   }
   if(type==='enc-ingreso'){
@@ -1973,6 +1991,7 @@ function buildForm(type,idx){
       <div class="mgrid"><div class="mfl"><label>NOMBRE</label><input id="enc-cliente" type="text" placeholder="Nombre y apellido" value="${v('cliente')}"/></div><div class="mfl"><label>TELÉFONO</label><input id="enc-tel" type="tel" placeholder="2622 000000" value="${v('telefono')}"/></div></div>
       <div class="mgrid3"><div class="mfl"><label>VENDEDOR</label><input id="enc-vend" type="text" list="enc-vend-list" value="${v('vendedor')}"/><datalist id="enc-vend-list">${vends.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></div><div class="mfl"><label>SUCURSAL</label><select id="enc-suc">${SUCS.map(s=>opt(s,it?it.sucursal:sucursal)).join('')}</select></div><div class="mfl"><label>ESTADO</label><select id="enc-estado">${ENC_ESTADOS.map(e=>opt(e,it?it.estado:'Sin encargar')).join('')}</select></div></div>
       <div class="mfl"><label>FECHA DEL PEDIDO</label><input id="enc-fecha" type="date" value="${it&&it.fecha?ymd(it.fecha):hoy}"/></div>
+      ${isAdmin()?`<div class="mfl"><label>COSTO (USD) 🔒 solo admin — lo que se paga al proveedor</label><input id="enc-costo" type="number" min="0" placeholder="0" value="${v('costo')}"/></div>`:''}
       <div style="background:#FFF3E0;border-radius:10px;padding:11px 13px;margin:6px 0 12px;">
         <div style="display:flex;align-items:center;gap:8px;">
           <input type="checkbox" id="enc-canje" style="width:15px;height:15px;accent-color:#E65100;cursor:pointer;" ${it&&it.canje?'checked':''} onchange="toggleEncCanje()"/>
@@ -2118,6 +2137,7 @@ async function saveModal(){
   if(modalType==='venta-eq'){
     const e=equipos[editIdx];const c=parseInt(document.getElementById('mf-cant').value)||1;const p=parseFloat(document.getElementById('mf-pventa').value)||e.precio;const sv=document.getElementById('mf-suc-venta').value;
     if(c>e.stock){alert(`Stock insuficiente. Disponible: ${e.stock}`);return;}
+    if(!await asegurarCosto(e,'equipos'))return;
     const chkCanje=document.getElementById('chk-canje');
     const tieneCanje=chkCanje&&chkCanje.checked;
     const canjeValor=tieneCanje?parseFloat(document.getElementById('canje-valor')?.value)||0:0;
@@ -2150,6 +2170,7 @@ async function saveModal(){
     const a=accesorios[editIdx];const c=parseInt(document.getElementById('mf-cant').value)||1;const p=parseFloat(document.getElementById('mf-pventa').value)||a.precio;const sv=document.getElementById('mf-suc-venta').value;
     const maxSt=sv==='Tunuyán'?(a.stockT||0):(a.stockC||0);
     if(c>maxSt){alert(`Stock insuficiente en ${sv}. Disponible: ${maxSt}`);return;}
+    if(!await asegurarCosto(a,'accesorios'))return;
     const pagosGuardados=getPagos();
     const aIdx=editIdx;
     if(sv==='Tunuyán')accesorios[aIdx].stockT-=c;else accesorios[aIdx].stockC-=c;
@@ -2166,6 +2187,7 @@ async function saveModal(){
     const [tipo,i]=sel.split('-');const idx=parseInt(i);
     if(tipo==='eq'){
       const e=equipos[idx];if(c>e.stock){alert(`Stock insuficiente. Disponible: ${e.stock}`);return;}
+      if(!await asegurarCosto(e,'equipos'))return;
       const pagosGuardados=getPagos();
       equipos[idx].stock-=c;closeModal();renderEq();
       await saveItem('equipos',equipos[idx]);
@@ -2174,6 +2196,7 @@ async function saveModal(){
       await saveItem('ventas',venta);
     } else {
       const a=accesorios[idx];if(c>totalAc(a)){alert(`Stock insuficiente.`);return;}
+      if(!await asegurarCosto(a,'accesorios'))return;
       const pagosGuardados=getPagos();
       if((a.stockT||0)>=(a.stockC||0))a.stockT=Math.max(0,(a.stockT||0)-c);else a.stockC=Math.max(0,(a.stockC||0)-c);
       closeModal();renderAc();
@@ -2228,13 +2251,16 @@ async function saveModal(){
     const e=encargos[editIdx]; if(!e){closeModal();return;}
     if(e.ventaId){alert('Este sellado ya tiene la venta registrada.');closeModal();return;}
     const precio=parseFloat(document.getElementById('sv-precio').value)||0; if(!(precio>0)){alert('Ingresá el precio de venta');return;}
+    const costoEl=document.getElementById('sv-costo');
+    if(costoEl){const cs=parseFloat(costoEl.value)||0; if(!(cs>0)){alert('Ingresá el costo del sellado (lo que se pagó al proveedor). No se puede vender sin costo.');return;} e.costo=cs;}
+    else if(!(Number(e.costo)>0)){alert('⛔ Este sellado no tiene el costo cargado.\n\nPedile al administrador que lo cargue (✏️ editar el sellado) y volvé a intentar.');return;}
     const suc=document.getElementById('sv-suc').value;
     const cot=e.canje?(Number(e.canjeCotiz)||0):0;
     const pagos=getPagos();
     const notas=notaInicialVenta('mf-nota')||[];
     const extra=[`Sellado de ${e.cliente||'—'}`]; if(Number(e.sena)) extra.push(`seña cobrada antes: ${e.senaMoneda==='ARS'?'$':'USD'} ${Number(e.sena).toLocaleString('es-AR')}`);
     notas.unshift({txt:extra.join(' · '),por:nombreNotas()||rolLabel(),rol:rolLabel(),suc:suc,ts:Date.now()});
-    const venta={notasItem:notas,ts:Date.now(),tipo:'equipo',sellado:true,encId:e._id||null,producto:`${e.modelo} ${e.color||''} (sellado)`.replace(/\s+/g,' ').trim(),cliente:e.cliente||'',costoUnit:null,sucursal:suc,stockSucursal:suc,cantidad:1,precioUnit:precio,total:Math.max(0,precio-cot),moneda:'USD',por:rolLabel(),estado:'activa',eqIdx:null,eqId:null,acIdx:null,acId:null,pagos,
+    const venta={notasItem:notas,ts:Date.now(),tipo:'equipo',sellado:true,encId:e._id||null,producto:`${e.modelo} ${e.color||''} (sellado)`.replace(/\s+/g,' ').trim(),cliente:e.cliente||'',costoUnit:Number(e.costo)||null,sucursal:suc,stockSucursal:suc,cantidad:1,precioUnit:precio,total:Math.max(0,precio-cot),moneda:'USD',por:rolLabel(),estado:'activa',eqIdx:null,eqId:null,acIdx:null,acId:null,pagos,
       canje:e.canje?{modelo:e.canjeModelo||'',imei:e.ingresoImei||'',valor:cot,estado:'',cliente:e.cliente||''}:null};
     closeModal();
     ventas.push(venta); await saveItem('ventas',venta);
@@ -2290,6 +2316,7 @@ async function saveModal(){
       fecha:fechaStr?new Date(fechaStr+'T12:00:00').getTime():(prev.fecha||Date.now()),
       canje,canjeModelo:canje?g('enc-canje-modelo'):'',canjeCotiz:canje?(parseFloat(g('enc-cotiz'))||0):0,canjeBateria:canje?bat:0,
       notas:g('enc-notas')};
+    if(document.getElementById('enc-costo')) obj.costo=parseFloat(g('enc-costo'))||0;
     if(obj.estado==='Encargado'&&!obj.fechaEncargado) obj.fechaEncargado=Date.now();
     if(obj.estado==='Entregado'&&!obj.fechaEntregado) obj.fechaEntregado=Date.now();
     if(obj.orden==null) obj.orden=Math.max(0,...encargos.map(e=>e.orden||0))+1;
@@ -2777,16 +2804,18 @@ async function init(){
 }
 // ===================== CARRITO =====================
 let carrito=[];
-function agregarEqAlCarrito(ri){
+async function agregarEqAlCarrito(ri){
   const e=equipos[ri];if(!e||e.stock===0)return;
+  if(!await asegurarCosto(e,'equipos'))return;
   const nombre=e.modelo+' '+e.memoria;
   const existe=carrito.find(c=>c.nombre===nombre&&c.tipo==='equipo');
   if(existe){if(existe.qty<e.stock){existe.qty++;showSyncBar('✓ Cantidad actualizada','ok');}else{showSyncBar('⚠️ Sin más stock','error');return;}}
   else{carrito.push({tipo:'equipo',nombre,sub:'📍 '+e.sucursal+' · 🔋 '+e.bateria+'%',precio:e.precio,moneda:'USD',stock:e.stock,ref:e,qty:1,precioUnit:e.precio});}
   actualizarCarritoUI();abrirCarrito();
 }
-function agregarAcAlCarrito(ri){
+async function agregarAcAlCarrito(ri){
   const a=accesorios[ri];if(!a||totalAc(a)===0)return;
+  if(!await asegurarCosto(a,'accesorios'))return;
   const existe=carrito.find(c=>c.nombre===a.nombre&&c.tipo==='accesorio');
   if(existe){if(existe.qty<totalAc(a)){existe.qty++;showSyncBar('✓ Cantidad actualizada','ok');}else{showSyncBar('⚠️ Sin más stock','error');return;}}
   else{carrito.push({tipo:'accesorio',nombre:a.nombre,sub:a.cat,precio:a.precio,moneda:'ARS',stock:totalAc(a),ref:a,qty:1,precioUnit:a.precio});}
@@ -2952,6 +2981,7 @@ function getCarritoPagos(moneda){
 }
 async function confirmarVentaCarrito(){
   if(carrito.length===0)return;
+  for(const it of carrito){ if(!await asegurarCosto(it.ref,it.tipo==='equipo'?'equipos':'accesorios')) return; }
   const sv=document.getElementById('carritoSuc').value;
   const descVal=parseFloat(document.getElementById('carritoDescVal')?.value)||0;
   const descTipo=document.getElementById('carritoDescTipo')?.value||'%';
