@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-12-07b">
+<meta name="istock-build" content="2026-12-10a">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://rvnvixiuigluutbzftxq.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://rvnvixiuigluutbzftxq.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -1748,6 +1748,12 @@ function updateResumen(){
   if(monedaVenta==='USD'&&pagARS>0&&cotiz===0){mEl.innerHTML=`<div class="pago-err">⚠️ Ingresá la cotización del dólar</div>`;}
   else{mEl.innerHTML=Math.abs(d)<0.01?`<div class="pago-ok">✓ Pago completo</div>`:d>0?`<div class="pago-ok">✓ Vuelto: ${sym} ${d.toLocaleString('es-AR',{maximumFractionDigits:2})}</div>`:`<div class="pago-err">Falta cubrir: ${sym} ${Math.abs(d).toLocaleString('es-AR',{maximumFractionDigits:2})}</div>`;}
 }
+function faltaPago(total,pagos){
+  if(!(Number(total)>0)) return false;
+  if((pagos||getPagos()).length) return false;
+  alert('⛔ Falta la forma de pago.\n\nMarcá cómo pagó el cliente (efectivo, transferencia, dólares…) y el monto antes de confirmar la venta.');
+  return true;
+}
 function getPagos(){
   const t=document.getElementById('vtotal');
   const cotiz=parseFloat(document.getElementById('inp-cotiz')?.value)||0;
@@ -2148,6 +2154,7 @@ async function saveModal(){
     const canjeBateria=tieneCanje?parseInt(document.getElementById('canje-bateria')?.value)||0:0;
     const stCanje=tieneCanje?leerST('canje'):{servicio:false};
     const totalFinal=Math.max(0,c*p-canjeValor);
+    if(faltaPago(totalFinal))return;
     const pagosGuardados=getPagos();
     const eIdx=editIdx;
     equipos[eIdx].stock-=c;
@@ -2171,6 +2178,7 @@ async function saveModal(){
     const maxSt=sv==='Tunuyán'?(a.stockT||0):(a.stockC||0);
     if(c>maxSt){alert(`Stock insuficiente en ${sv}. Disponible: ${maxSt}`);return;}
     if(!await asegurarCosto(a,'accesorios'))return;
+    if(faltaPago(c*p))return;
     const pagosGuardados=getPagos();
     const aIdx=editIdx;
     if(sv==='Tunuyán')accesorios[aIdx].stockT-=c;else accesorios[aIdx].stockC-=c;
@@ -2188,6 +2196,7 @@ async function saveModal(){
     if(tipo==='eq'){
       const e=equipos[idx];if(c>e.stock){alert(`Stock insuficiente. Disponible: ${e.stock}`);return;}
       if(!await asegurarCosto(e,'equipos'))return;
+      if(faltaPago(c*(p||e.precio)))return;
       const pagosGuardados=getPagos();
       equipos[idx].stock-=c;closeModal();renderEq();
       await saveItem('equipos',equipos[idx]);
@@ -2197,6 +2206,7 @@ async function saveModal(){
     } else {
       const a=accesorios[idx];if(c>totalAc(a)){alert(`Stock insuficiente.`);return;}
       if(!await asegurarCosto(a,'accesorios'))return;
+      if(faltaPago(c*(p||a.precio)))return;
       const pagosGuardados=getPagos();
       if((a.stockT||0)>=(a.stockC||0))a.stockT=Math.max(0,(a.stockT||0)-c);else a.stockC=Math.max(0,(a.stockC||0)-c);
       closeModal();renderAc();
@@ -2256,6 +2266,7 @@ async function saveModal(){
     else if(!(Number(e.costo)>0)){alert('⛔ Este sellado no tiene el costo cargado.\n\nPedile al administrador que lo cargue (✏️ editar el sellado) y volvé a intentar.');return;}
     const suc=document.getElementById('sv-suc').value;
     const cot=e.canje?(Number(e.canjeCotiz)||0):0;
+    {let sal=precio-cot; if(e.senaMoneda==='USD') sal-=Number(e.sena)||0; if(faltaPago(sal))return;}
     const pagos=getPagos();
     const notas=notaInicialVenta('mf-nota')||[];
     const extra=[`Sellado de ${e.cliente||'—'}`]; if(Number(e.sena)) extra.push(`seña cobrada antes: ${e.senaMoneda==='ARS'?'$':'USD'} ${Number(e.sena).toLocaleString('es-AR')}`);
@@ -2992,6 +3003,8 @@ async function confirmarVentaCarrito(){
   const totalUSD=Math.max(0,subtotalUSD-descUSD);
   const totalARS=Math.max(0,subtotalARS-descARS);
   const cantTotal=carrito.reduce((a,c)=>a+c.qty,0);
+  if(totalUSD>0&&faltaPago(totalUSD,getCarritoPagos()))return;
+  if(totalARS>0&&faltaPago(totalARS,getCarritoPagos('ars')))return;
   if(!confirm('Confirmar venta de '+cantTotal+' producto(s) en '+sv+'?'))return;
   const notaC=notaInicialVenta('carrito-nota');
   document.getElementById('btnConfirmarVenta').disabled=true;
