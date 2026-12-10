@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-12-10a">
+<meta name="istock-build" content="2026-12-10b">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://rvnvixiuigluutbzftxq.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://rvnvixiuigluutbzftxq.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -1305,6 +1305,7 @@ function updSaldoSellado(i){
   const p=parseFloat(document.getElementById('sv-precio').value)||0;
   let sal=p; if(e.senaMoneda==='USD') sal-=Number(e.sena)||0; if(e.canje) sal-=Number(e.canjeCotiz)||0;
   const t=document.getElementById('vtotal'); if(t) t.textContent='USD '+Math.max(0,sal);
+  const ce=document.getElementById('sv-costo'); if(ce) ce.value=costoSellado(p);
   updateResumen();
 }
 async function omitirVentaSellado(){
@@ -1748,6 +1749,8 @@ function updateResumen(){
   if(monedaVenta==='USD'&&pagARS>0&&cotiz===0){mEl.innerHTML=`<div class="pago-err">⚠️ Ingresá la cotización del dólar</div>`;}
   else{mEl.innerHTML=Math.abs(d)<0.01?`<div class="pago-ok">✓ Pago completo</div>`:d>0?`<div class="pago-ok">✓ Vuelto: ${sym} ${d.toLocaleString('es-AR',{maximumFractionDigits:2})}</div>`:`<div class="pago-err">Falta cubrir: ${sym} ${Math.abs(d).toLocaleString('es-AR',{maximumFractionDigits:2})}</div>`;}
 }
+const SELLADO_MARGEN=70; // costo de un sellado = precio final al cliente − USD 70
+function costoSellado(precio){const p=Number(precio)||0;return p>SELLADO_MARGEN?p-SELLADO_MARGEN:0;}
 function faltaPago(total,pagos){
   if(!(Number(total)>0)) return false;
   if((pagos||getPagos()).length) return false;
@@ -1968,7 +1971,7 @@ function buildForm(type,idx){
       Saldo a cobrar hoy: <strong id="vtotal">USD ${saldo}</strong></div>
       <div class="mgrid"><div class="mfl"><label>PRECIO DE VENTA (USD)</label><input id="sv-precio" type="number" min="0" value="${Number(e.precio)||0}" oninput="updSaldoSellado(${idx})"/></div>
       <div class="mfl"><label>SUCURSAL</label><select id="sv-suc">${SUCS.map(x=>opt(x,e.sucursal||sucursal)).join('')}</select></div></div>
-      ${admin?`<div class="mfl"><label>COSTO DEL SELLADO (USD) * 🔒 solo admin</label><input id="sv-costo" type="number" min="0" placeholder="lo que pagaste al proveedor" value="${Number(e.costo)>0?Number(e.costo):''}"/></div>`:''}
+      ${admin?`<div class="mfl"><label>COSTO DEL SELLADO (USD) 🔒 solo admin · automático: precio − USD ${SELLADO_MARGEN}</label><input id="sv-costo" type="number" min="0" value="${costoSellado(e.precio)}"/></div>`:''}
       ${buildPagoSection(true)}`;
   }
   if(type==='enc-ingreso'){
@@ -1997,7 +2000,7 @@ function buildForm(type,idx){
       <div class="mgrid"><div class="mfl"><label>NOMBRE</label><input id="enc-cliente" type="text" placeholder="Nombre y apellido" value="${v('cliente')}"/></div><div class="mfl"><label>TELÉFONO</label><input id="enc-tel" type="tel" placeholder="2622 000000" value="${v('telefono')}"/></div></div>
       <div class="mgrid3"><div class="mfl"><label>VENDEDOR</label><input id="enc-vend" type="text" list="enc-vend-list" value="${v('vendedor')}"/><datalist id="enc-vend-list">${vends.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></div><div class="mfl"><label>SUCURSAL</label><select id="enc-suc">${SUCS.map(s=>opt(s,it?it.sucursal:sucursal)).join('')}</select></div><div class="mfl"><label>ESTADO</label><select id="enc-estado">${ENC_ESTADOS.map(e=>opt(e,it?it.estado:'Sin encargar')).join('')}</select></div></div>
       <div class="mfl"><label>FECHA DEL PEDIDO</label><input id="enc-fecha" type="date" value="${it&&it.fecha?ymd(it.fecha):hoy}"/></div>
-      ${isAdmin()?`<div class="mfl"><label>COSTO (USD) 🔒 solo admin — lo que se paga al proveedor</label><input id="enc-costo" type="number" min="0" placeholder="0" value="${v('costo')}"/></div>`:''}
+      ${isAdmin()?`<div class="mfl"><label>COSTO (USD) 🔒 solo admin — si lo dejás vacío: precio − USD ${SELLADO_MARGEN}</label><input id="enc-costo" type="number" min="0" placeholder="automático" value="${v('costo')}"/></div>`:''}
       <div style="background:#FFF3E0;border-radius:10px;padding:11px 13px;margin:6px 0 12px;">
         <div style="display:flex;align-items:center;gap:8px;">
           <input type="checkbox" id="enc-canje" style="width:15px;height:15px;accent-color:#E65100;cursor:pointer;" ${it&&it.canje?'checked':''} onchange="toggleEncCanje()"/>
@@ -2262,8 +2265,8 @@ async function saveModal(){
     if(e.ventaId){alert('Este sellado ya tiene la venta registrada.');closeModal();return;}
     const precio=parseFloat(document.getElementById('sv-precio').value)||0; if(!(precio>0)){alert('Ingresá el precio de venta');return;}
     const costoEl=document.getElementById('sv-costo');
-    if(costoEl){const cs=parseFloat(costoEl.value)||0; if(!(cs>0)){alert('Ingresá el costo del sellado (lo que se pagó al proveedor). No se puede vender sin costo.');return;} e.costo=cs;}
-    else if(!(Number(e.costo)>0)){alert('⛔ Este sellado no tiene el costo cargado.\n\nPedile al administrador que lo cargue (✏️ editar el sellado) y volvé a intentar.');return;}
+    {const cs=costoEl?(parseFloat(costoEl.value)||0):costoSellado(precio); e.costo=cs>0?cs:costoSellado(precio);
+     if(!(e.costo>0)){alert('⛔ No se puede calcular el costo del sellado: revisá el precio de venta.');return;}}
     const suc=document.getElementById('sv-suc').value;
     const cot=e.canje?(Number(e.canjeCotiz)||0):0;
     {let sal=precio-cot; if(e.senaMoneda==='USD') sal-=Number(e.sena)||0; if(faltaPago(sal))return;}
@@ -2327,7 +2330,8 @@ async function saveModal(){
       fecha:fechaStr?new Date(fechaStr+'T12:00:00').getTime():(prev.fecha||Date.now()),
       canje,canjeModelo:canje?g('enc-canje-modelo'):'',canjeCotiz:canje?(parseFloat(g('enc-cotiz'))||0):0,canjeBateria:canje?bat:0,
       notas:g('enc-notas')};
-    if(document.getElementById('enc-costo')) obj.costo=parseFloat(g('enc-costo'))||0;
+    {const cEl=document.getElementById('enc-costo'); const cs=cEl?(parseFloat(g('enc-costo'))||0):0;
+     obj.costo=cs>0?cs:(obj.precio!==prev.precio||!(Number(prev.costo)>0)?costoSellado(obj.precio):prev.costo);}
     if(obj.estado==='Encargado'&&!obj.fechaEncargado) obj.fechaEncargado=Date.now();
     if(obj.estado==='Entregado'&&!obj.fechaEntregado) obj.fechaEntregado=Date.now();
     if(obj.orden==null) obj.orden=Math.max(0,...encargos.map(e=>e.orden||0))+1;
