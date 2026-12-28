@@ -452,7 +452,7 @@ async function sbFetch(path,method='GET',body=null){
     throw e;
   }
 }
-async function sbGetAll(t){const rows=await sbFetch(t+'?select=id,data&order=updated_at.asc');return rows.map(r=>({...r.data,_id:r.id}));}
+async function sbGetAll(t){let rows=[];for(let o=0;;o+=1000){const p=await sbFetch(t+'?select=id,data&order=updated_at.asc,id.asc&limit=1000&offset='+o);rows=rows.concat(p);if(p.length<1000)break;}return rows.map(r=>({...r.data,_id:r.id}));}
 async function sbInsert(t,data){const{_id,...d}=data;const rows=await sbFetch(t,'POST',{data:d});return rows[0];}
 async function sbUpdate(t,id,data){const{_id,...d}=data;await sbFetch(t+'?id=eq.'+id,'PATCH',{data:d,updated_at:new Date().toISOString()});}
 async function sbDelete(t,id){await sbFetch(t+'?id=eq.'+id,'DELETE');}

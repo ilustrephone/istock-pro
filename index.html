@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-12-28b">
+<meta name="istock-build" content="2026-12-28c">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://jjwklkshtrdffimqcliz.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://jjwklkshtrdffimqcliz.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -686,8 +686,18 @@ async function sbFetch(path, method='GET', body=null){
 // (Bajar todas las tablas cada 30 s en cada PC agotaba la cuota de datos de Supabase.)
 const syncTs={};
 function maxTs(tabla,rows){rows.forEach(r=>{if(r.updated_at&&(!syncTs[tabla]||r.updated_at>syncTs[tabla]))syncTs[tabla]=r.updated_at;});}
+// Supabase entrega como máximo 1000 filas por pedido: se piden de a páginas.
+async function sbPaginado(base){
+  let todo=[];
+  for(let off=0;;off+=1000){
+    const pag=await sbFetch(`${base}&limit=1000&offset=${off}`);
+    todo=todo.concat(pag);
+    if(pag.length<1000) break;
+  }
+  return todo;
+}
 async function sbGetAll(tabla){
-  const rows = await sbFetch(`${tabla}?select=id,data,updated_at&order=updated_at.asc&limit=10000`);
+  const rows = await sbPaginado(`${tabla}?select=id,data,updated_at&order=updated_at.asc,id.asc`);
   maxTs(tabla,rows);
   return rows.map(r => ({...r.data, _id: r.id}));
 }
@@ -695,7 +705,7 @@ async function sbGetAll(tabla){
 async function sbSync(tabla, actual, conBorrados){
   if(!syncTs[tabla]) return sbGetAll(tabla);
   const desde=new Date(new Date(syncTs[tabla]).getTime()-120000).toISOString();
-  const rows = await sbFetch(`${tabla}?select=id,data,updated_at&updated_at=gt.${encodeURIComponent(desde)}&order=updated_at.asc&limit=10000`);
+  const rows = await sbPaginado(`${tabla}?select=id,data,updated_at&updated_at=gt.${encodeURIComponent(desde)}&order=updated_at.asc,id.asc`);
   maxTs(tabla,rows);
   let lista=actual;
   if(rows.length){
@@ -703,7 +713,7 @@ async function sbSync(tabla, actual, conBorrados){
     lista=actual.filter(x=>!cambiados.has(x._id)).concat(rows.map(r=>({...r.data,_id:r.id})));
   }
   if(conBorrados){
-    const ids=new Set((await sbFetch(`${tabla}?select=id&limit=10000`)).map(r=>r.id));
+    const ids=new Set((await sbPaginado(`${tabla}?select=id&order=id.asc`)).map(r=>r.id));
     if(lista.some(x=>x._id&&!ids.has(x._id))) lista=lista.filter(x=>!x._id||ids.has(x._id));
   }
   return lista;
