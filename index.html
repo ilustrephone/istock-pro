@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8"/>
-<meta name="istock-build" content="2026-12-10b">
+<meta name="istock-build" content="2026-12-28a">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' https://rvnvixiuigluutbzftxq.supabase.co https://cdnjs.cloudflare.com; connect-src 'self' https://rvnvixiuigluutbzftxq.supabase.co;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>iStock Pro</title>
@@ -682,9 +682,31 @@ async function sbFetch(path, method='GET', body=null){
     throw e;
   }
 }
+// Sincronización liviana: la primera vez se baja todo; después, cada minuto, solo lo que cambió.
+// (Bajar todas las tablas cada 30 s en cada PC agotaba la cuota de datos de Supabase.)
+const syncTs={};
+function maxTs(tabla,rows){rows.forEach(r=>{if(r.updated_at&&(!syncTs[tabla]||r.updated_at>syncTs[tabla]))syncTs[tabla]=r.updated_at;});}
 async function sbGetAll(tabla){
-const rows = await sbFetch(`${tabla}?select=id,data&order=updated_at.asc&limit=10000`);
+  const rows = await sbFetch(`${tabla}?select=id,data,updated_at&order=updated_at.asc&limit=10000`);
+  maxTs(tabla,rows);
   return rows.map(r => ({...r.data, _id: r.id}));
+}
+// Trae solo las filas modificadas desde la última vez (con 2 minutos de margen) y las mezcla con la lista actual.
+async function sbSync(tabla, actual, conBorrados){
+  if(!syncTs[tabla]) return sbGetAll(tabla);
+  const desde=new Date(new Date(syncTs[tabla]).getTime()-120000).toISOString();
+  const rows = await sbFetch(`${tabla}?select=id,data,updated_at&updated_at=gt.${encodeURIComponent(desde)}&order=updated_at.asc&limit=10000`);
+  maxTs(tabla,rows);
+  let lista=actual;
+  if(rows.length){
+    const cambiados=new Set(rows.map(r=>r.id));
+    lista=actual.filter(x=>!cambiados.has(x._id)).concat(rows.map(r=>({...r.data,_id:r.id})));
+  }
+  if(conBorrados){
+    const ids=new Set((await sbFetch(`${tabla}?select=id&limit=10000`)).map(r=>r.id));
+    if(lista.some(x=>x._id&&!ids.has(x._id))) lista=lista.filter(x=>!x._id||ids.has(x._id));
+  }
+  return lista;
 }
 async function sbInsert(tabla, data){
   const {_id, ...cleanData} = data;
@@ -740,19 +762,22 @@ function showSyncBar(msg, type='info'){
   b.style.display = 'block';
   if(type !== 'error') setTimeout(()=>b.style.display='none', 2500);
 }
+let ciclosSync=0;
 async function loadAll(auto){
   setSyncDot('syncing');
   try {
+    const inc=!!auto; const bor=inc&&(++ciclosSync%10===0); // cada ~10 min se revisan también los borrados
+    const G=(t,a)=>inc?sbSync(t,a,bor):sbGetAll(t);
     const [nEq, nAc, nVe, nSt] = await Promise.all([
-      sbGetAll('equipos'), sbGetAll('accesorios'),
-      sbGetAll('ventas'), sbGetAll('servicios')
+      G('equipos',equipos), G('accesorios',accesorios),
+      G('ventas',ventas), G('servicios',servicios)
     ]);
-    await loadCierres();
-    let nIng=[], nEnc=encargos, nCc=cuentas;
-    try{ nIng=await sbGetAll('ingresos'); }catch(e){ nIng=[]; }
-    try{ nEnc=await sbGetAll('encargos'); }catch(e){ console.warn('Tabla encargos no disponible',e.message); }
-    try{ nCc=await sbGetAll('cuentas'); }catch(e){ console.warn('Tabla cuentas no disponible',e.message); }
-    let nPs=preciosSellados; try{ nPs=await sbGetAll('precios_sellados'); }catch(e){ console.warn('Tabla precios_sellados no disponible',e.message); }
+    if(!inc||bor) await loadCierres();
+    let nIng=ingresos, nEnc=encargos, nCc=cuentas;
+    try{ nIng=await G('ingresos',ingresos); }catch(e){ if(!inc) nIng=[]; }
+    try{ nEnc=await G('encargos',encargos); }catch(e){ console.warn('Tabla encargos no disponible',e.message); }
+    try{ nCc=await G('cuentas',cuentas); }catch(e){ console.warn('Tabla cuentas no disponible',e.message); }
+    let nPs=preciosSellados; try{ nPs=await G('precios_sellados',preciosSellados); }catch(e){ console.warn('Tabla precios_sellados no disponible',e.message); }
     // Se reemplazan todas las listas juntas (sin esperas en el medio) para que los botones de cada fila
     // nunca apunten a una lista distinta de la que se ve en pantalla.
     if(auto&&modalType){setSyncDot('ok');return;} // se abrió un formulario mientras se descargaba: no tocar las listas
@@ -762,7 +787,7 @@ async function loadAll(auto){
   } catch(e) {
     setSyncDot('error');
     showSyncBar('⚠️ Error de conexión. Reintentando...', 'error');
-    setTimeout(loadAll, 5000);
+    setTimeout(loadAll, 60000); // reintento espaciado para no gastar datos si Supabase está caído
   }
 }
 async function saveItem(tabla, item){
@@ -810,13 +835,14 @@ async function chequearVersion(){
 }
 function startAutoRefresh(){
   setInterval(async ()=>{
+    if(document.hidden) return; // pestaña minimizada u oculta: no se descarga nada
     chequearVersion();
     if(!rol) return;
     if(modalType) return; // no recargar mientras hay un formulario abierto
     await loadAll(true);
     if(modalType) return;
     renderAll();
-  }, 30000);
+  }, 60000);
 }
 // ===================== HELPERS =====================
 function opt(v,cur){return`<option ${cur===v?'selected':''}>${v}</option>`;}
